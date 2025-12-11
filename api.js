@@ -54,10 +54,10 @@ export class WebsimAPI {
         }
     }
 
-    async getUserProjects(username, limit = 200) {
+    async getUserProjects(username, limit = 100) {
         try {
-            // Attempt to get more projects to ensure we catch the hits
-            return await this._fetch(`/users/${username}/projects?posted=true&limit=${limit}`);
+            // Fetching strictly "posted" projects for the highlight reel
+            return await this._fetch(`/users/${username}/projects?posted=true&sort_by=created_at&limit=${limit}`);
         } catch (e) {
             return this._mockProjects(username);
         }
