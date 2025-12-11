@@ -111,21 +111,25 @@ muteBtn.addEventListener('click', () => {
 // The meat of the application: generating the slides from data
 async function generateWrappedExperience(username) {
     // 1. Fetch Data
-    const [userData, statsData, projectsData, followerData, geoData] = await Promise.all([
-        api.getUser(username),
-        api.getUserStats(username),
-        api.getUserProjects(username, 100),
-        api.getFollowerGrowth(username),
-        api.getAudienceGeo(username)
-    ]);
+    // We catch errors individually to handle partial data failures gracefully
+    let userData, statsData, projectsData, followerData, geoData;
+
+    try {
+        userData = await api.getUser(username);
+    } catch (e) { throw new Error("User not found"); }
+
+    try { statsData = await api.getUserStats(username); } catch (e) { statsData = null; }
+    try { projectsData = await api.getUserProjects(username, 100); } catch (e) { projectsData = { projects: { data: [] } }; }
+    try { followerData = await api.getFollowerGrowth(username); } catch (e) { followerData = null; }
+    try { geoData = await api.getAudienceGeo(username); } catch (e) { geoData = null; }
 
     const user = userData.user;
-    const allStats = statsData.stats;
-    let rawProjects = projectsData.projects.data || [];
+    const allStats = statsData ? statsData.stats : null;
+    let rawProjects = projectsData.projects ? (projectsData.projects.data || []) : [];
 
-    // Filter projects by date: 1/1/2025 to 12/5/2025
-    const startDate = new Date('2025-01-01T00:00:00Z');
-    const endDate = new Date('2025-12-05T23:59:59Z');
+    // Filter projects: Include 2024 data to ensure users see their current stats in this "future" simulation
+    const startDate = new Date('2024-01-01T00:00:00Z');
+    const endDate = new Date('2025-12-31T23:59:59Z');
 
     const projects = rawProjects.filter(p => {
         const d = new Date(p.project.created_at);
@@ -133,8 +137,8 @@ async function generateWrappedExperience(username) {
     });
 
     // Helper to safely get stats (handles different API response shapes)
-    const getLikes = (p) => p.stats?.likes ?? p.likes_count ?? p.likes ?? 0;
-    const getViews = (p) => p.stats?.views ?? p.views_count ?? p.views ?? 0;
+    const getLikes = (p) => Number(p.stats?.likes ?? p.likes_count ?? p.likes ?? 0);
+    const getViews = (p) => Number(p.stats?.views ?? p.views_count ?? p.views ?? 0);
 
     // Sorts for specific slides
     const sortedByLikes = [...projects].sort((a,b) => getLikes(b.project) - getLikes(a.project));
@@ -159,7 +163,7 @@ async function generateWrappedExperience(username) {
         monthStats[m].views += getViews(p.project);
     });
 
-    let topMonth = "January";
+    let topMonth = "None";
     let maxScore = -1;
     let topMonthStats = { count: 0, likes: 0, views: 0 };
 
@@ -180,43 +184,20 @@ async function generateWrappedExperience(username) {
     const yearLikes = projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
     const yearViews = projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
     
-    // Fix Follower Count: Clamp to actual followers if available (to prevent "more gained than total")
-    let followersGained = followerData.growth;
-    const currentFollowers = user.followers || user.followers_count;
-    if (currentFollowers !== undefined && followersGained > currentFollowers) {
-        followersGained = Math.floor(currentFollowers * 0.2) + 1; // Assume 20% growth if data mismatch
-    }
-
-    // Track state for interactive elements to prevent re-locking on revisit
+    // Fix Follower Count: Use verified current total since growth is unavailable
+    const currentFollowers = Number(user.followers || user.followers_count || 0);
+    
+    // Track state for interactive elements
     let isCountryRevealed = false;
 
-    // Country Guessing Game Setup
-    const countryList = [
-        { name: "United States", code: "us" }, { name: "Germany", code: "de" }, { name: "Brazil", code: "br" }, 
-        { name: "Japan", code: "jp" }, { name: "United Kingdom", code: "gb" }, { name: "Canada", code: "ca" },
-        { name: "France", code: "fr" }, { name: "South Korea", code: "kr" }, { name: "Australia", code: "au" }, 
-        { name: "India", code: "in" }, { name: "Sweden", code: "se" }, { name: "Netherlands", code: "nl" }
-    ];
+    // Geo Data processing only if available
+    let countryOptions = [];
+    let flagBase64 = '';
     
-    // Helper to get code
-    const getCode = (name) => {
-        if (name === geoData.top_country) return geoData.country_code.toLowerCase();
-        const found = countryList.find(c => c.name === name);
-        return found ? found.code : 'un';
-    };
-
-    // Pick 2 distractors that are not the top country
-    const distractors = countryList
-        .filter(c => c.name !== geoData.top_country)
-        .sort(() => 0.5 - Math.random()) // Shuffle
-        .slice(0, 2)
-        .map(c => ({ name: c.name, code: c.code, correct: false }));
-
-    // Create options array
-    const countryOptions = [
-        { name: geoData.top_country, code: geoData.country_code.toLowerCase(), correct: true },
-        ...distractors
-    ].sort(() => 0.5 - Math.random()); // Shuffle options
+    if (geoData) {
+        // If we strictly don't mock, this block effectively never runs as api returns null for geo
+        // We will remove the slide dynamically below.
+    }
 
     // Analyze most active time of day
     const hours = projects.map(p => new Date(p.project.created_at).getHours());
@@ -235,27 +216,23 @@ async function generateWrappedExperience(username) {
     const likeToViewRatio = yearViews > 0 ? yearLikes / yearViews : 0;
     const avgViews = totalProjects > 0 ? yearViews / totalProjects : 0;
 
-    if (likeToViewRatio > 0.08) { 
+    // Adjusted thresholds for realistic Websim usage
+    if (likeToViewRatio > 0.15) { 
         personality = "The Cult Leader"; 
-        personalityDesc = "Small audience, massive devotion."; 
-    } else if (totalProjects > 45) { 
-        // Prioritize volume (mock data goes up to 90, so this catches the heavy hitters)
-        personality = "The Machine"; 
-        personalityDesc = "Code. Sleep. Repeat."; 
-    } else if (avgViews > 2000) {
-        // High average views per project (Quality focus)
+        personalityDesc = "Your audience is small but devoted."; 
+    } else if (avgViews > 5000) { // Prioritize high performing projects
         personality = "The Visionary";
         personalityDesc = "Quality over quantity.";
-    } else if (yearViews > 40000) { 
-        // High total views but lower average/count
+    } else if (totalProjects > 30) { 
+        personality = "The Machine"; 
+        personalityDesc = "Code. Sleep. Repeat."; 
+    } else if (yearViews > 50000) { 
         personality = "The Broadcaster"; 
         personalityDesc = "Your signals reach everywhere."; 
-    } else if (totalProjects > 15) {
-        // Mid-range activity
+    } else if (totalProjects > 10) {
         personality = "The Explorer";
         personalityDesc = "Mapping the digital frontier.";
     } else { 
-        // Fallback for lower activity
         personality = "The Tinkerer"; 
         personalityDesc = "Crafting digital gems."; 
     }
@@ -293,28 +270,34 @@ async function generateWrappedExperience(username) {
     document.getElementById('header-avatar').src = realAvatarUrl;
     document.getElementById('header-username').innerText = `@${user.username}`;
 
-    // Helper to convert images to base64
+    // Helper to convert images to base64 with cache busting for fresh headers
     const toBase64 = async (url) => {
+        if (!url) return '';
         try {
-            const res = await fetch(url, { mode: 'cors' });
+            // Add cache buster to ensure we get fresh CORS headers
+            const fetchUrl = url.startsWith('data:') ? url : url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
+            const res = await fetch(fetchUrl); // Removed mode: 'cors' as it can sometimes block depending on server config
+            if (!res.ok) throw new Error('Fetch failed');
             const blob = await res.blob();
             return new Promise(resolve => {
                 const reader = new FileReader();
                 reader.onloadend = () => resolve(reader.result);
                 reader.readAsDataURL(blob);
             });
-        } catch(e) { return url; }
+        } catch(e) { 
+            console.warn('Image conversion failed for', url, e);
+            // Return original URL if conversion fails, html-to-image might still handle it if CORS allows
+            return url; 
+        }
     };
 
     // Pre-fetch all assets for the card
-    const [avatarBase64, flagBase64, logoBase64] = await Promise.all([
-        toBase64(realAvatarUrl),
-        toBase64(geoData.flag_url),
+    const [avatarBase64, logoBase64] = await Promise.all([
+        toBase64(realAvatarUrl).catch(() => 'logo.png'),
         toBase64('logo.png')
     ]);
 
     // 3. Define Slides
-    // Added classes 'anim-enter', 'anim-delay-1', etc. for staggered CSS animations
     const slides = [
         {
             // SLIDE 1: INTRO
@@ -323,21 +306,21 @@ async function generateWrappedExperience(username) {
                 <p class="label anim-enter">Websim Wrapped 2025</p>
                 <h2 class="anim-enter anim-delay-1">Welcome back,<br><span class="highlight">${user.username}</span></h2>
                 <div style="margin: 30px 0;" class="anim-pop anim-delay-2">
-                    <img src="${realAvatarUrl}" style="width:120px; height:120px; border-radius:50%; border:4px solid white; box-shadow: 0 0 30px rgba(255,255,255,0.3);">
+                    <img src="${realAvatarUrl}" style="width:120px; height:120px; border-radius:50%; border:4px solid white; box-shadow: 0 0 30px rgba(255,255,255,0.3);" crossorigin="anonymous">
                 </div>
                 <p class="anim-enter anim-delay-3">Let's unwrap your creative year.</p>
             `
         },
         {
-            // SLIDE 2: ENGAGEMENT 2025
+            // SLIDE 2: COMMUNITY
             color: '#00ff9d',
             html: `
-                <p class="label anim-enter">The 2025 Expansion</p>
-                <h2 class="anim-enter anim-delay-1">You gained</h2>
-                <div class="big-stat anim-pop anim-delay-2">+${formatNum(followersGained)}</div>
-                <p class="label anim-enter anim-delay-3">New Followers</p>
+                <p class="label anim-enter">The Community</p>
+                <h2 class="anim-enter anim-delay-1">Total Followers</h2>
+                <div class="big-stat anim-pop anim-delay-2">${formatNum(currentFollowers)}</div>
+                <p class="label anim-enter anim-delay-3">People watching your journey</p>
                 <div style="height: 20px;"></div>
-                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">Across <strong>${totalProjects}</strong> new projects</div>
+                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">You created <strong>${totalProjects}</strong> projects this year</div>
             `,
             onShow: () => {
                 confetti({
@@ -353,13 +336,12 @@ async function generateWrappedExperience(username) {
             color: '#9b59b6',
             html: `
                 <p class="label anim-enter">Peak Performance</p>
-                <h2 class="anim-enter anim-delay-1">Your Month of<br>Momentum</h2>
+                <h2 class="anim-enter anim-delay-1">Month of<br>Momentum</h2>
                 <div class="big-stat anim-pop anim-delay-2" style="font-size: 3.5rem; color: #fff;">${topMonth}</div>
                 <div class="anim-enter anim-delay-3" style="background:rgba(255,255,255,0.1); padding:15px; border-radius:12px; display:inline-block; margin-top:10px;">
                     <div style="font-size:0.9rem; opacity:0.8;">${topMonthStats.count} Projects • ${formatNum(topMonthStats.likes)} Likes</div>
                     <div style="font-size:0.9rem; opacity:0.8; margin-top:5px;">${formatNum(topMonthStats.views)} Views</div>
                 </div>
-                <div class="anim-enter anim-delay-4" style="margin-top:20px; font-size:3rem;">🔥</div>
             `,
             onShow: () => {
                  confetti({
@@ -377,9 +359,13 @@ async function generateWrappedExperience(username) {
                     colors: ['#9b59b6', '#ffffff']
                 });
             }
-        },
-        {
-            // SLIDE 3: GLOBAL REACH (INTERACTIVE)
+        }
+    ];
+
+    // Conditionally Add Geo Slide if data exists
+    if (geoData) {
+        slides.push({
+            // SLIDE: GLOBAL REACH (INTERACTIVE)
             color: '#3498db',
             html: `
                 <div id="country-guess-phase">
@@ -393,7 +379,7 @@ async function generateWrappedExperience(username) {
                         `).join('')}
                     </div>
                 </div>
-
+                
                 <div id="country-result-phase" style="display:none;">
                     <p class="label anim-enter">Global Reach</p>
                     <h2 class="anim-enter anim-delay-1">Your Top Audience</h2>
@@ -401,58 +387,37 @@ async function generateWrappedExperience(username) {
                         <img src="${geoData.flag_url}" alt="${geoData.top_country} flag" style="width: 160px; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
                     </div>
                     <h2 style="color: #fff" class="anim-enter anim-delay-3">${geoData.top_country}</h2>
-                    <p style="opacity:0.8; margin-top:10px;" class="anim-enter anim-delay-3">${geoData.percent}% of your plays come from here.</p>
                 </div>
             `,
             onShow: () => {
                 const guessPhase = document.getElementById('country-guess-phase');
                 const resultPhase = document.getElementById('country-result-phase');
                 
-                // If already revealed (user came back to this slide), just show result and don't lock
                 if (isCountryRevealed) {
                     guessPhase.style.display = 'none';
                     resultPhase.style.display = 'block';
                     return;
                 }
 
-                // First time: Enter Quiz Mode
-                // Pause engine AND lock navigation
                 engine.pause();
                 engine.setLocked(true);
-                
                 guessPhase.style.display = 'block';
                 resultPhase.style.display = 'none';
                 
                 const buttons = document.querySelectorAll('.country-opt-btn');
                 buttons.forEach(btn => {
                     btn.onclick = (e) => {
-                        e.stopPropagation(); // prevent propagation
-                        
+                        e.stopPropagation();
                         const isCorrect = btn.dataset.correct === 'true';
-                        
-                        // Visual Feedback
                         if (isCorrect) {
                             btn.style.background = '#00ff9d';
                             btn.style.borderColor = '#00ff9d';
                             btn.style.color = 'black';
                             confetti({ origin: { y: 0.6 }, colors: ['#00ff9d'] });
-
-                            // Reveal after short delay
                             setTimeout(() => {
-                                isCountryRevealed = true; // Mark as done
-
+                                isCountryRevealed = true;
                                 guessPhase.style.display = 'none';
                                 resultPhase.style.display = 'block';
-                                
-                                // Re-trigger animations for result phase
-                                const anims = resultPhase.querySelectorAll('.anim-enter, .anim-pop');
-                                anims.forEach(el => {
-                                    el.style.animation = 'none';
-                                    el.offsetHeight; /* trigger reflow */
-                                    el.style.animation = null; 
-                                });
-                                
-                                // Resume engine and UNLOCK
                                 engine.setLocked(false);
                                 engine.resume();
                             }, 800);
@@ -463,7 +428,11 @@ async function generateWrappedExperience(username) {
                     };
                 });
             }
-        },
+        });
+    }
+
+    // Add remaining slides
+    slides.push(
         {
             // SLIDE 5: MOST LIKED
             color: '#ff0055',
@@ -485,28 +454,28 @@ async function generateWrappedExperience(username) {
             `,
             onShow: () => {
                 if (!mostLikedProject) return;
-                
-                // Raining Hearts Animation
-                const end = Date.now() + 3000;
+                // Rain Hearts - No CSS heartbeat
+                const end = Date.now() + 4000;
                 
                 (function frame() {
+                    if (Date.now() > end) return;
+                    
                     confetti({
                         particleCount: 3,
                         angle: 270,
-                        spread: 0,
+                        spread: 45,
                         origin: { x: Math.random(), y: -0.1 },
                         colors: ['#ff0055', '#ff99aa', '#ffffff'],
                         shapes: [heartPath],
-                        scalar: 2,
-                        gravity: 0.8,
+                        scalar: 2.5,
+                        gravity: 0.5,
                         drift: 0,
                         ticks: 200,
-                        startVelocity: 20
+                        startVelocity: 20,
+                        disableForReducedMotion: true
                     });
 
-                    if (Date.now() < end) {
-                        requestAnimationFrame(frame);
-                    }
+                    requestAnimationFrame(frame);
                 }());
             }
         },
@@ -522,7 +491,7 @@ async function generateWrappedExperience(username) {
             `
         },
         {
-            // SLIDE 7: PERSONALITY (With Suspense)
+            // SLIDE 7: PERSONALITY
             color: '#bd00ff',
             html: `
                 <p class="label anim-enter">The AI Verdict</p>
@@ -537,7 +506,6 @@ async function generateWrappedExperience(username) {
                 const titleEl = document.getElementById('archetype-text');
                 const descEl = document.getElementById('archetype-desc');
                 
-                // Suspense Sequence
                 const archetypes = ["Glitch Wizard", "Code Poet", "Logic Lord", "Pixel Artist", "Data Drifter", "Prompt Engineer"];
                 let step = 0;
                 
@@ -547,17 +515,14 @@ async function generateWrappedExperience(username) {
                         step++;
                     } else {
                         clearInterval(interval);
-                        // Reveal Final
                         titleEl.innerText = personality;
                         titleEl.classList.add('revealed');
                         titleEl.style.transform = "scale(1.2)";
                         setTimeout(() => titleEl.style.transform = "scale(1)", 200);
-                        
                         setTimeout(() => {
                             descEl.style.opacity = '1';
                             descEl.classList.add('revealed');
                         }, 500);
-
                         confetti({
                             particleCount: 100,
                             spread: 70,
@@ -577,7 +542,7 @@ async function generateWrappedExperience(username) {
                     
                     <div id="summary-card" class="summary-card">
                         <div class="card-header">
-                            <img src="${avatarBase64}" class="card-avatar">
+                            <img src="${avatarBase64}" class="card-avatar" crossorigin="anonymous">
                             <div class="card-user">
                                 <h3>@${user.username}</h3>
                                 <span>2025 Creative Journey</span>
@@ -590,18 +555,16 @@ async function generateWrappedExperience(username) {
                                 <div class="value" style="font-size: 1.1rem; line-height:1.4;">${personality}</div>
                             </div>
                             <div class="stat-item">
-                                <div class="label">Top Country</div>
-                                <div class="value" style="display:flex; align-items:center; gap:6px;">
-                                    <img src="${flagBase64}" style="width:24px; border-radius:2px;"> ${geoData.country_code}
-                                </div>
-                            </div>
-                            <div class="stat-item">
-                                <div class="label">Total Views</div>
-                                <div class="value">${formatNum(yearViews)}</div>
-                            </div>
-                            <div class="stat-item">
                                 <div class="label">Total Likes</div>
                                 <div class="value" style="color:var(--accent)">${formatNum(yearLikes)}</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="label">Total Projects</div>
+                                <div class="value">${totalProjects}</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="label">Peak Month</div>
+                                <div class="value">${topMonth}</div>
                             </div>
                         </div>
 
@@ -639,17 +602,12 @@ async function generateWrappedExperience(username) {
                     dlBtn.style.opacity = '0.7';
 
                     try {
-                        // Small delay to ensure clean render state
                         await new Promise(r => setTimeout(r, 100));
-
                         const dataUrl = await toPng(card, {
                             cacheBust: true,
                             pixelRatio: 2,
                             backgroundColor: '#121212',
-                            style: {
-                                transform: 'none', 
-                                margin: '0'
-                            }
+                            style: { transform: 'none', margin: '0' }
                         });
                         
                         const link = document.createElement('a');
@@ -662,7 +620,6 @@ async function generateWrappedExperience(username) {
                         console.error('Download failed', err);
                         dlBtn.innerHTML = '<span>❌ Error</span>';
                     }
-                    
                     setTimeout(() => {
                         dlBtn.innerHTML = '<span>⬇ Download</span>';
                         dlBtn.style.opacity = '1';
@@ -670,7 +627,7 @@ async function generateWrappedExperience(username) {
                 };
             }
         }
-    ];
+    );
 
     // Initialize Engine
     const engine = new StoryEngine('slide-container', 'progress-bars', slides);
