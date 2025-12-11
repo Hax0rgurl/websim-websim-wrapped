@@ -127,14 +127,8 @@ async function generateWrappedExperience(username) {
     const allStats = statsData ? statsData.stats : null;
     let rawProjects = projectsData.projects ? (projectsData.projects.data || []) : [];
 
-    // Filter projects: Include 2024 data to ensure users see their current stats in this "future" simulation
-    const startDate = new Date('2024-01-01T00:00:00Z');
-    const endDate = new Date('2025-12-31T23:59:59Z');
-
-    const projects = rawProjects.filter(p => {
-        const d = new Date(p.project.created_at);
-        return d >= startDate && d <= endDate;
-    });
+    // Filter projects: Removed date filter to show all projects as requested
+    const projects = rawProjects;
 
     // Helper to safely get stats (handles different API response shapes)
     const getLikes = (p) => Number(p.stats?.likes ?? p.likes_count ?? p.likes ?? 0);
@@ -180,9 +174,9 @@ async function generateWrappedExperience(username) {
 
     const totalProjects = projects.length;
     
-    // Calculate 2025 specific stats (approximated from filtered projects)
-    const yearLikes = projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
-    const yearViews = projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
+    // Calculate total stats using API aggregated stats if available, otherwise sum projects
+    const totalLikes = allStats?.likes ? Number(allStats.likes) : projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
+    const totalViews = allStats?.views ? Number(allStats.views) : projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
     
     // Fix Follower Count: Use verified current total since growth is unavailable
     const currentFollowers = Number(user.followers || user.followers_count || 0);
@@ -213,8 +207,8 @@ async function generateWrappedExperience(username) {
     let personalityDesc = "You build cool stuff.";
 
     // Deterministic Fallback based on stats
-    const likeToViewRatio = yearViews > 0 ? yearLikes / yearViews : 0;
-    const avgViews = totalProjects > 0 ? yearViews / totalProjects : 0;
+    const likeToViewRatio = totalViews > 0 ? totalLikes / totalViews : 0;
+    const avgViews = totalProjects > 0 ? totalViews / totalProjects : 0;
 
     // Adjusted thresholds for realistic Websim usage
     if (likeToViewRatio > 0.15) { 
@@ -226,7 +220,7 @@ async function generateWrappedExperience(username) {
     } else if (totalProjects > 30) { 
         personality = "The Machine"; 
         personalityDesc = "Code. Sleep. Repeat."; 
-    } else if (yearViews > 50000) { 
+    } else if (totalViews > 50000) { 
         personality = "The Broadcaster"; 
         personalityDesc = "Your signals reach everywhere."; 
     } else if (totalProjects > 10) {
@@ -293,7 +287,7 @@ async function generateWrappedExperience(username) {
 
     // Pre-fetch all assets for the card
     const [avatarBase64, logoBase64] = await Promise.all([
-        toBase64(realAvatarUrl).catch(() => 'logo.png'),
+        toBase64(realAvatarUrl).catch(() => 'logo.png'), // Fallback to logo if avatar fails to prevent download error
         toBase64('logo.png')
     ]);
 
@@ -320,7 +314,7 @@ async function generateWrappedExperience(username) {
                 <div class="big-stat anim-pop anim-delay-2">${formatNum(currentFollowers)}</div>
                 <p class="label anim-enter anim-delay-3">People watching your journey</p>
                 <div style="height: 20px;"></div>
-                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">You created <strong>${totalProjects}</strong> projects this year</div>
+                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">You created <strong>${totalProjects}</strong> projects</div>
             `,
             onShow: () => {
                 confetti({
@@ -556,7 +550,7 @@ async function generateWrappedExperience(username) {
                             </div>
                             <div class="stat-item">
                                 <div class="label">Total Likes</div>
-                                <div class="value" style="color:var(--accent)">${formatNum(yearLikes)}</div>
+                                <div class="value" style="color:var(--accent)">${formatNum(totalLikes)}</div>
                             </div>
                             <div class="stat-item">
                                 <div class="label">Total Projects</div>

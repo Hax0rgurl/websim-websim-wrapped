@@ -40,7 +40,33 @@ export class WebsimAPI {
     }
 
     async getUserProjects(username, limit = 100) {
-        return await this._fetch(`/users/${username}/projects?posted=true&limit=${limit}`);
+        let allProjects = [];
+        let cursor = null;
+        let page = 0;
+        const maxPages = 10; // Fetch up to 1000 projects to ensure we catch most liked ones
+
+        try {
+            do {
+                const params = new URLSearchParams({
+                    posted: 'true',
+                    limit: limit.toString()
+                });
+                if (cursor) params.append('after', cursor);
+
+                const res = await this._fetch(`/users/${username}/projects?${params}`);
+                const data = res.projects?.data || [];
+                
+                if (data.length === 0) break;
+                
+                allProjects = allProjects.concat(data);
+                cursor = res.projects?.meta?.end_cursor || res.projects?.meta?.next_cursor;
+                page++;
+            } while (cursor && page < maxPages);
+        } catch (e) {
+            console.warn("Project fetch partial failure:", e);
+        }
+        
+        return { projects: { data: allProjects } };
     }
 
     async getFollowerGrowth(username) {
