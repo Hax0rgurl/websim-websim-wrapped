@@ -112,186 +112,99 @@ muteBtn.addEventListener('click', () => {
 async function generateWrappedExperience(username) {
     // 1. Fetch Data
     // We catch errors individually to handle partial data failures gracefully
-    let userData, statsData, projectsData, bestProjectsData, followerData, geoData;
+    let userData, projectsRaw, followerData, geoData;
 
     try {
         userData = await api.getUser(username);
     } catch (e) { throw new Error("User not found"); }
 
-    try { statsData = await api.getUserStats(username); } catch (e) { statsData = null; }
-    
     // Update loading text
     const loadingText = document.getElementById('loading-text');
 
-    // Fetch both recent (chronological) and best (sorted by likes) to ensure we capture hits + recent activity
+    // Fetch ALL projects with progress
+    loadingText.innerText = "Scanning full project history...";
     try { 
-        // Fetch best projects first for quick hits
-        bestProjectsData = await api.getBestProjects(username, 50);
-        
-        // Fetch all projects with progress
-        loadingText.innerText = "Scanning project history...";
-        projectsData = await api.getUserProjects(username, 100, (count) => {
-            loadingText.innerText = `Scanned ${count} projects...`;
+        projectsRaw = await api.getUserProjects(username, (count) => {
+            loadingText.innerText = `Found ${count} projects...`;
         });
     } catch (e) { 
-        projectsData = { projects: { data: [] } };
-        bestProjectsData = { projects: { data: [] } };
+        projectsRaw = [];
     }
 
     try { followerData = await api.getFollowerGrowth(username); } catch (e) { followerData = null; }
     try { geoData = await api.getAudienceGeo(username); } catch (e) { geoData = null; }
 
     const user = userData.user;
-    const allStats = statsData ? statsData.stats : null;
     
-    // Merge and Deduplicate Projects
-    const recentProjs = projectsData.projects ? (projectsData.projects.data || []) : [];
-    const bestProjs = bestProjectsData.projects ? (bestProjectsData.projects.data || []) : [];
-    
-    const projectMap = new Map();
-    [...recentProjs, ...bestProjs].forEach(p => {
-        if (p.project && p.project.id) {
-            projectMap.set(p.project.id, p);
-        }
-    });
-    
-    const projects = Array.from(projectMap.values());
+    // Flatten projects structure
+    const projects = projectsRaw.map(p => p.project || p).filter(p => p);
 
-    // Helper to safely get stats (handles different API response shapes)
+    // Helper to safely get stats
     const getLikes = (p) => Number(p.stats?.likes ?? p.likes_count ?? p.likes ?? 0);
     const getViews = (p) => Number(p.stats?.views ?? p.views_count ?? p.views ?? 0);
 
-    // Sorts for specific slides
-    const sortedByLikes = [...projects].sort((a,b) => getLikes(b.project) - getLikes(a.project));
-    const sortedByViews = [...projects].sort((a,b) => getViews(b.project) - getViews(a.project));
+    // Calculate totals manually from the exhaustive list for accuracy
+    const totalProjects = projects.length;
+    const totalLikes = projects.reduce((acc, p) => acc + getLikes(p), 0);
+    const totalViews = projects.reduce((acc, p) => acc + getViews(p), 0);
 
-    const mostLikedProject = sortedByLikes.length > 0 ? sortedByLikes[0].project : null;
-    const mostViewedProject = sortedByViews.length > 0 ? sortedByViews[0].project : null;
+    // Sorts for specific slides
+    const sortedByLikes = [...projects].sort((a,b) => getLikes(b) - getLikes(a));
+    const sortedByViews = [...projects].sort((a,b) => getViews(b) - getViews(a));
+
+    const mostLikedProject = sortedByLikes.length > 0 ? sortedByLikes[0] : null;
+    const mostViewedProject = sortedByViews.length > 0 ? sortedByViews[0] : null;
 
     // Define Heart Shape for Confetti
     const heartPath = confetti.shapeFromPath({
         path: 'M167 72c19,-38 37,-56 75,-56 42,0 76,33 76,75 0,76 -76,151 -151,227 -76,-76 -151,-151 -151,-227 0,-42 33,-75 76,-75 38,0 57,18 75,56z'
     });
     
-    // New Stats for extra subjects
-    // 1. Month of Momentum (Weighted Score)
-    const monthStats = {};
-    projects.forEach(p => {
-        const m = new Date(p.project.created_at).toLocaleString('default', { month: 'long' });
-        if (!monthStats[m]) monthStats[m] = { count: 0, likes: 0, views: 0 };
-        monthStats[m].count++;
-        monthStats[m].likes += getLikes(p.project);
-        monthStats[m].views += getViews(p.project);
-    });
-
-    let topMonth = "None";
-    let maxScore = -1;
-    let topMonthStats = { count: 0, likes: 0, views: 0 };
-
-    Object.entries(monthStats).forEach(([m, s]) => {
-        // User Logic: Projects (Least), Views (Medium), Likes (Most)
-        // Score = (Likes * 10) + (Views * 0.05) + (Projects * 1)
-        const score = (s.likes * 10) + (s.views * 0.05) + (s.count * 1);
-        if (score > maxScore) {
-            maxScore = score;
-            topMonth = m;
-            topMonthStats = s;
-        }
-    });
-
-    const totalProjects = projects.length;
-    
-    // Calculate total stats using API aggregated stats if available, otherwise sum projects
-    // We prioritize the calculated sum if it's larger than the stats API (which might be cached/lagging)
-    const sumLikes = projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
-    const sumViews = projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
-    
-    const apiLikes = allStats?.likes ? Number(allStats.likes) : 0;
-    const apiViews = allStats?.views ? Number(allStats.views) : 0;
-
-    const totalLikes = Math.max(sumLikes, apiLikes);
-    const totalViews = Math.max(sumViews, apiViews);
-    
-    // Fix Follower Count: Use verified current total since growth is unavailable
-    const currentFollowers = Number(user.followers || user.followers_count || 0);
-    
-    // Track state for interactive elements
-    let isCountryRevealed = false;
-
-    // Geo Data processing only if available
-    let countryOptions = [];
-    let flagBase64 = '';
-    
-    if (geoData) {
-        // If we strictly don't mock, this block effectively never runs as api returns null for geo
-        // We will remove the slide dynamically below.
-    }
-
-    // Analyze most active time of day
-    const hours = projects.map(p => new Date(p.project.created_at).getHours());
-    const avgHour = hours.length ? hours.reduce((a,b) => a+b, 0) / hours.length : 12;
-    let timePersona = "Day Walker";
-    let timeIcon = "☀️";
-    if (avgHour < 6) { timePersona = "Night Owl"; timeIcon = "🦉"; }
-    else if (avgHour < 12) { timePersona = "Early Bird"; timeIcon = "🐦"; }
-    else if (avgHour > 20) { timePersona = "Midnight Coder"; timeIcon = "🌙"; }
-
     // 2. AI Analysis (using Websim LLM if available)
-    let personality = "The Builder"; // Neutral default
-    let personalityDesc = "You build cool stuff.";
+    let personality = "The Creator"; 
+    let personalityDesc = "You make the web a better place.";
+    let vibeCheckReady = false;
 
-    // Deterministic Fallback based on stats
-    const likeToViewRatio = totalViews > 0 ? totalLikes / totalViews : 0;
-    const avgViews = totalProjects > 0 ? totalViews / totalProjects : 0;
-
-    // Adjusted thresholds for realistic Websim usage
-    // Prioritize specific achievements over generic "high count"
-    if (likeToViewRatio > 0.20 && totalLikes > 50) { 
-        personality = "The Cult Leader"; 
-        personalityDesc = "Your audience is small but devoted."; 
-    } else if (totalViews > 100000) { 
-        personality = "The Broadcaster"; 
-        personalityDesc = "Your signals reach everywhere."; 
-    } else if (avgViews > 1000 && totalProjects > 5) { // High quality hits
-        personality = "The Visionary";
-        personalityDesc = "Quality over quantity.";
-    } else if (totalProjects > 100) { 
-        personality = "The Machine"; 
-        personalityDesc = "Code. Sleep. Repeat."; 
-    } else if (totalProjects > 20) {
-        personality = "The Explorer";
-        personalityDesc = "Mapping the digital frontier.";
-    } else { 
-        personality = "The Tinkerer"; 
-        personalityDesc = "Crafting digital gems."; 
-    }
-
+    // Use LLM for Vibe Check
     if (window.websim && window.websim.chat && projects.length > 0) {
          try {
-            const projectTitles = projects.slice(0, 10).map(p => p.project.title).join(", ");
+            loadingText.innerText = "Analyzing creative vibe...";
+            
+            // Get a sample of titles, heavily weighted towards most liked and recent
+            const topTitles = sortedByLikes.slice(0, 15).map(p => `${p.title} (${getLikes(p)} likes)`);
+            const recentTitles = projects.slice(0, 10).map(p => p.title);
+            const combinedTitles = [...new Set([...topTitles, ...recentTitles])].join(", ");
+
             const completion = await websim.chat.completions.create({
                 messages: [
                     {
                         role: "system",
-                        content: `You are a creative analyzer. Analyze these project titles and assign a fun 'Persona Archetype' (e.g. Glitch Witch, Prompt Engineer, Cyber Weaver, Logic Lord) and a short, witty one-sentence description. 
+                        content: `You are a trendy, witty creative director analyzing a user's 'Year in Review'. 
+                        Based on their project titles, assign a unique, cool 'Archetype' (e.g. 'Prompt Alchemist', 'Glitch Witch', 'System Architect', 'Meme Lord', 'Void Walker') and a short, punchy 1-sentence vibe check.
+                        The user name is ${user.username}.
                         Respond ONLY with valid JSON.
                         Schema: { "archetype": string, "description": string }`
                     },
-                    { role: "user", content: `User: ${username}. Projects: ${projectTitles}` }
+                    { role: "user", content: `Projects: ${combinedTitles}` }
                 ],
                 json: true
             });
             
-            // Clean markdown if present
-            let cleanContent = completion.content.replace(/```json/g, '').replace(/```/g, '').trim();
-            const result = JSON.parse(cleanContent);
-            
+            const result = JSON.parse(completion.content);
             if (result.archetype) personality = result.archetype;
             if (result.description) personalityDesc = result.description;
+            vibeCheckReady = true;
             
          } catch (e) { 
-             console.warn("AI Gen failed, using deterministic fallback.", e); 
+             console.warn("AI Gen failed.", e); 
          }
+    }
+    
+    // Fallback if AI fails
+    if (!vibeCheckReady) {
+        if (totalLikes > 1000) { personality = "The Influencer"; personalityDesc = "Your creations turn heads."; }
+        else if (totalProjects > 50) { personality = "The Machine"; personalityDesc = "Unstoppable creative output."; }
+        else { personality = "The Explorer"; personalityDesc = "Mapping new digital frontiers."; }
     }
 
     // Update Header
@@ -528,7 +441,7 @@ async function generateWrappedExperience(username) {
                 <p class="anim-enter anim-delay-1">Your 2025 Vibe Check</p>
                 
                 <div id="archetype-container" style="min-height: 200px; display:flex; flex-direction:column; justify-content:center; align-items:center;">
-                    <h2 id="archetype-text" class="blur-reveal" style="font-size: 3rem; color: var(--secondary); margin-top:1.5rem; text-shadow:0 0 30px rgba(189,0,255,0.5);">Analyzing...</h2>
+                    <h2 id="archetype-text" class="blur-reveal" style="font-size: 3rem; color: var(--secondary); margin-top:1.5rem; text-shadow:0 0 30px rgba(189,0,255,0.5);">Calculated...</h2>
                     <p id="archetype-desc" class="blur-reveal" style="font-style:italic; margin-top:1.5rem; opacity:0; font-size:1.1rem;">"${personalityDesc}"</p>
                 </div>
             `,
@@ -536,11 +449,11 @@ async function generateWrappedExperience(username) {
                 const titleEl = document.getElementById('archetype-text');
                 const descEl = document.getElementById('archetype-desc');
                 
-                const archetypes = ["Glitch Wizard", "Code Poet", "Logic Lord", "Pixel Artist", "Data Drifter", "Prompt Engineer"];
+                const archetypes = ["Analyzing...", "Processing...", "Vibe Checking...", "Scanning..."];
                 let step = 0;
                 
                 const interval = setInterval(() => {
-                    if (step < 10) {
+                    if (step < 8) {
                         titleEl.innerText = archetypes[step % archetypes.length];
                         step++;
                     } else {
@@ -560,7 +473,7 @@ async function generateWrappedExperience(username) {
                             colors: ['#bd00ff', '#00ffff']
                         });
                     }
-                }, 100);
+                }, 150);
             }
         },
         {

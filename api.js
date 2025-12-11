@@ -39,32 +39,20 @@ export class WebsimAPI {
         }
     }
 
-    async getBestProjects(username, limit = 50) {
-        try {
-            const params = new URLSearchParams({
-                posted: 'true',
-                limit: limit.toString(),
-                sort_by: 'likes' // Attempt to fetch most liked directly
-            });
-            const res = await this._fetch(`/users/${username}/projects?${params}`);
-            return { projects: { data: res.projects?.data || [] } };
-        } catch (e) {
-            console.warn("Best projects fetch failed:", e);
-            return { projects: { data: [] } };
-        }
-    }
-
-    async getUserProjects(username, limit = 100, onProgress) {
+    // Removed getBestProjects as we will fetch all projects to ensure accuracy
+    
+    async getUserProjects(username, onProgress) {
         let allProjects = [];
         let cursor = null;
         let page = 0;
-        const maxPages = 100; // Increased limit to capture all projects (up to 10k)
+        const maxPages = 200; // Increased to cover large accounts (200 * 50 = 10k projects)
+        const seenIds = new Set();
 
         try {
             do {
                 const params = new URLSearchParams({
-                    posted: 'true',
-                    limit: limit.toString()
+                    limit: '50', // Standard page size
+                    // posted: 'true' // REMOVED: Fetch all projects including non-posted/published
                 });
                 if (cursor) params.append('after', cursor);
 
@@ -73,18 +61,33 @@ export class WebsimAPI {
                 
                 if (data.length === 0) break;
                 
-                allProjects = allProjects.concat(data);
+                let newCount = 0;
+                data.forEach(p => {
+                    const proj = p.project || p;
+                    if (proj && proj.id && !seenIds.has(proj.id)) {
+                        seenIds.add(proj.id);
+                        allProjects.push(p);
+                        newCount++;
+                    }
+                });
+                
                 cursor = res.projects?.meta?.end_cursor || res.projects?.meta?.next_cursor;
                 page++;
 
                 if (onProgress) onProgress(allProjects.length);
+                
+                // Safety break to prevent infinite loops if API returns duplicates
+                if (newCount === 0) break;
+                
+                // Small delay to be polite to the API
+                await new Promise(r => setTimeout(r, 20));
 
             } while (cursor && page < maxPages);
         } catch (e) {
             console.warn("Project fetch partial failure:", e);
         }
         
-        return { projects: { data: allProjects } };
+        return allProjects;
     }
 
     async getFollowerGrowth(username) {
