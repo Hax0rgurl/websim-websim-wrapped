@@ -45,36 +45,35 @@ export class WebsimAPI {
         let allProjects = [];
         let cursor = null;
         let page = 0;
-        const maxPages = 500; // Increased to cover very large accounts
+        const maxPages = 500; 
         const seenIds = new Set();
         let consecutiveEmptyPages = 0;
 
         try {
             do {
                 const params = new URLSearchParams({
-                    limit: '50',
-                    // Attempt to fetch all visibility types if supported by endpoint context
+                    limit: '100', // Increased limit for speed
                     status: 'all', 
                     visibility: 'all'
                 });
                 if (cursor) params.append('after', cursor);
 
-                // Add random param to prevent caching stale pagination states
                 const cacheBustUrl = `${this.baseUrl}/users/${username}/projects?${params}&_=${Date.now()}`;
                 
                 const res = await fetch(cacheBustUrl);
-                if (!res.ok) break;
+                if (!res.ok) {
+                    console.warn(`Fetch error page ${page}: ${res.status}`);
+                    break;
+                }
                 
                 const json = await res.json();
                 const data = json.projects?.data || [];
-                
-                // Robust cursor detection: check multiple common locations in Websim/JSONAPI responses
                 const meta = json.projects?.meta;
                 const nextCursor = meta?.end_cursor || meta?.next_cursor || meta?.cursor;
                 
                 if (data.length === 0) {
                     consecutiveEmptyPages++;
-                    if (consecutiveEmptyPages > 2) break; // Stop if multiple empty pages
+                    if (consecutiveEmptyPages > 2) break; 
                 } else {
                     consecutiveEmptyPages = 0;
                 }
@@ -89,19 +88,17 @@ export class WebsimAPI {
                     }
                 });
                 
-                // Update cursor
                 cursor = nextCursor;
                 page++;
 
                 if (onProgress) onProgress(allProjects.length, page);
                 
-                // If we got no new projects and no cursor, we're done
-                if (newCount === 0 && !cursor) break;
-                
-                // Rate limit niceness
-                await new Promise(r => setTimeout(r, 50));
+                // Wait briefly to avoid aggressive rate limiting, but keep it snappy
+                await new Promise(r => setTimeout(r, 20));
 
-            } while (cursor && page < maxPages);
+                if (!cursor) break;
+
+            } while (page < maxPages);
         } catch (e) {
             console.warn("Project fetch partial failure:", e);
         }

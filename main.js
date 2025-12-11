@@ -112,14 +112,18 @@ muteBtn.addEventListener('click', () => {
 async function generateWrappedExperience(username) {
     // 1. Fetch Data
     // We catch errors individually to handle partial data failures gracefully
-    let userData, projectsRaw, followerData, geoData;
+    let userData, projectsRaw, followerData, geoData, statsData;
 
     try {
         userData = await api.getUser(username);
     } catch (e) { throw new Error("User not found"); }
 
-    // Update loading text
     const loadingText = document.getElementById('loading-text');
+
+    // Fetch official stats if available (more reliable for followers/totals)
+    try {
+        statsData = await api.getUserStats(username);
+    } catch (e) { statsData = null; }
 
     // Fetch ALL projects with progress
     loadingText.innerText = "Scanning full project history...";
@@ -137,38 +141,59 @@ async function generateWrappedExperience(username) {
     const user = userData.user;
     
     // Flatten projects structure
-    const projects = projectsRaw.map(p => p.project || p).filter(p => p);
+    const allProjects = projectsRaw.map(p => p.project || p).filter(p => p);
 
     // Helper to safely get stats
     const getLikes = (p) => Number(p.stats?.likes ?? p.likes_count ?? p.likes ?? 0);
     const getViews = (p) => Number(p.stats?.views ?? p.views_count ?? p.views ?? 0);
 
-    // Calculate totals manually from the exhaustive list for accuracy
-    const totalProjects = projects.length;
-    // Log for debugging
-    console.log(`Total parsed projects: ${totalProjects}`);
+    // Calculate totals manually from the exhaustive list as fallback
+    const calcTotalLikes = allProjects.reduce((acc, p) => acc + getLikes(p), 0);
+    const calcTotalViews = allProjects.reduce((acc, p) => acc + getViews(p), 0);
 
-    const totalLikes = projects.reduce((acc, p) => acc + getLikes(p), 0);
-    const totalViews = projects.reduce((acc, p) => acc + getViews(p), 0);
+    // USE OFFICIAL STATS IF AVAILABLE
+    // Priority: api.getUserStats > calculated sum
+    let totalLikes = calcTotalLikes;
+    let totalViews = calcTotalViews;
+    let currentFollowers = user.followers ?? user.followers_count ?? (user.stats?.followers) ?? 0;
+    let totalProjectsCount = allProjects.length;
 
-    // Sorts for specific slides
-    const sortedByLikes = [...projects].sort((a,b) => getLikes(b) - getLikes(a));
-    const sortedByViews = [...projects].sort((a,b) => getViews(b) - getViews(a));
+    if (statsData) {
+        if (statsData.followers_count !== undefined) currentFollowers = statsData.followers_count;
+        else if (statsData.followers !== undefined) currentFollowers = statsData.followers;
+
+        // Some stats endpoints return string numbers
+        if (statsData.likes_count !== undefined) totalLikes = Number(statsData.likes_count);
+        else if (statsData.total_likes !== undefined) totalLikes = Number(statsData.total_likes);
+        
+        if (statsData.views_count !== undefined) totalViews = Number(statsData.views_count);
+        
+        if (statsData.projects_count !== undefined) totalProjectsCount = Number(statsData.projects_count);
+    }
+
+    // --- WRAPPED 2025 SPECIFIC DATA ---
+    // Filter projects for 2025 Only for specific insights
+    const projects2025 = allProjects.filter(p => {
+        if (!p.created_at) return false;
+        const d = new Date(p.created_at);
+        return d.getFullYear() === 2025;
+    });
+
+    // If no 2025 projects, fallback to all (for new users/edge cases)
+    const activeProjects = projects2025.length > 0 ? projects2025 : allProjects;
+    
+    // Sorts for specific slides (using 2025 data)
+    const sortedByLikes = [...activeProjects].sort((a,b) => getLikes(b) - getLikes(a));
+    const sortedByViews = [...activeProjects].sort((a,b) => getViews(b) - getViews(a));
 
     const mostLikedProject = sortedByLikes.length > 0 ? sortedByLikes[0] : null;
-    const mostViewedProject = sortedByViews.length > 0 ? sortedByViews[0] : null;
 
-    // --- CALCULATE MISSING STATS ---
-    
-    // Followers: Try multiple fields as APIs can vary
-    const currentFollowers = user.followers ?? user.followers_count ?? (user.stats?.followers) ?? 0;
-
-    // Month Analysis
+    // Month Analysis (using 2025 data)
     const monthMap = {};
-    projects.forEach(p => {
+    activeProjects.forEach(p => {
         if (!p.created_at) return;
         const d = new Date(p.created_at);
-        const key = `${d.getFullYear()}-${d.getMonth()}`; // e.g. "2024-5"
+        const key = `${d.getFullYear()}-${d.getMonth()}`; // e.g. "2025-5"
         
         if (!monthMap[key]) {
             monthMap[key] = {
@@ -201,8 +226,8 @@ async function generateWrappedExperience(username) {
         }
     });
 
-    // Time Analysis
-    const creationHours = projects.map(p => p.created_at ? new Date(p.created_at).getHours() : 12);
+    // Time Analysis (All Time)
+    const creationHours = allProjects.map(p => p.created_at ? new Date(p.created_at).getHours() : 12);
     const avgHour = creationHours.length ? creationHours.reduce((a, b) => a + b, 0) / creationHours.length : 12;
 
     let timePersona = "Day Dreamer";
@@ -227,13 +252,13 @@ async function generateWrappedExperience(username) {
     let vibeCheckReady = false;
 
     // Use LLM for Vibe Check
-    if (window.websim && window.websim.chat && projects.length > 0) {
+    if (window.websim && window.websim.chat && allProjects.length > 0) {
          try {
             loadingText.innerText = "Analyzing creative vibe...";
             
             // Get a sample of titles, heavily weighted towards most liked and recent
             const topTitles = sortedByLikes.slice(0, 15).map(p => `${p.title} (${getLikes(p)} likes)`);
-            const recentTitles = projects.slice(0, 10).map(p => p.title);
+            const recentTitles = allProjects.slice(0, 10).map(p => p.title);
             const combinedTitles = [...new Set([...topTitles, ...recentTitles])].join(", ");
 
             const completion = await websim.chat.completions.create({
@@ -335,7 +360,7 @@ async function generateWrappedExperience(username) {
                 <div class="big-stat anim-pop anim-delay-2">${formatNum(currentFollowers)}</div>
                 <p class="label anim-enter anim-delay-3">People watching your journey</p>
                 <div style="height: 20px;"></div>
-                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">You created <strong>${totalProjects}</strong> projects</div>
+                <div class="anim-enter anim-delay-3" style="font-size:1.2rem; opacity:0.8;">You have <strong>${totalProjectsCount}</strong> total projects</div>
             `,
             onShow: () => {
                 confetti({
@@ -449,10 +474,10 @@ async function generateWrappedExperience(username) {
     // Add remaining slides
     slides.push(
         {
-            // SLIDE 5: MOST LIKED
+            // SLIDE 5: MOST LIKED (2025)
             color: '#ff0055',
             html: mostLikedProject ? `
-                <p class="label anim-enter">The Crowd Pleaser</p>
+                <p class="label anim-enter">2025 Crowd Pleaser</p>
                 <h2 class="anim-enter anim-delay-1">Most Liked</h2>
                 <div class="anim-enter anim-delay-2" style="background:rgba(255,255,255,0.1); padding:1.5rem; border-radius:15px; margin: 1.5rem 0; border:1px solid rgba(255,255,255,0.2);">
                     <h3 style="color:#ff0055; font-size: 1.5rem;">${mostLikedProject.title}</h3>
@@ -465,7 +490,7 @@ async function generateWrappedExperience(username) {
                 <p class="label anim-enter anim-delay-3">Hearts Collected</p>
             ` : `
                 <h2 class="anim-enter">Tough Crowd</h2>
-                <p class="anim-enter anim-delay-1">No likes recorded this year.</p>
+                <p class="anim-enter anim-delay-1">No likes recorded in 2025.</p>
             `,
             onShow: () => {
                 if (!mostLikedProject) return;
@@ -571,12 +596,12 @@ async function generateWrappedExperience(username) {
                                 <div class="value" style="font-size: 1.1rem; line-height:1.4;">${personality}</div>
                             </div>
                             <div class="stat-item">
-                                <div class="label">Total Likes</div>
+                                <div class="label">Lifetime Likes</div>
                                 <div class="value" style="color:var(--accent)">${formatNum(totalLikes)}</div>
                             </div>
                             <div class="stat-item">
-                                <div class="label">Total Projects</div>
-                                <div class="value">${totalProjects}</div>
+                                <div class="label">Projects (2025)</div>
+                                <div class="value">${projects2025.length}</div>
                             </div>
                             <div class="stat-item">
                                 <div class="label">Peak Month</div>
