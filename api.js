@@ -39,6 +39,21 @@ export class WebsimAPI {
         }
     }
 
+    async getBestProjects(username, limit = 50) {
+        try {
+            const params = new URLSearchParams({
+                posted: 'true',
+                limit: limit.toString(),
+                sort_by: 'likes' // Attempt to fetch most liked directly
+            });
+            const res = await this._fetch(`/users/${username}/projects?${params}`);
+            return { projects: { data: res.projects?.data || [] } };
+        } catch (e) {
+            console.warn("Best projects fetch failed:", e);
+            return { projects: { data: [] } };
+        }
+    }
+
     async getUserProjects(username, limit = 100) {
         let allProjects = [];
         let cursor = null;

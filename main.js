@@ -112,23 +112,43 @@ muteBtn.addEventListener('click', () => {
 async function generateWrappedExperience(username) {
     // 1. Fetch Data
     // We catch errors individually to handle partial data failures gracefully
-    let userData, statsData, projectsData, followerData, geoData;
+    let userData, statsData, projectsData, bestProjectsData, followerData, geoData;
 
     try {
         userData = await api.getUser(username);
     } catch (e) { throw new Error("User not found"); }
 
     try { statsData = await api.getUserStats(username); } catch (e) { statsData = null; }
-    try { projectsData = await api.getUserProjects(username, 100); } catch (e) { projectsData = { projects: { data: [] } }; }
+    
+    // Fetch both recent (chronological) and best (sorted by likes) to ensure we capture hits + recent activity
+    try { 
+        [projectsData, bestProjectsData] = await Promise.all([
+            api.getUserProjects(username, 100), // Get recent context
+            api.getBestProjects(username, 50)   // Get top hits
+        ]);
+    } catch (e) { 
+        projectsData = { projects: { data: [] } };
+        bestProjectsData = { projects: { data: [] } };
+    }
+
     try { followerData = await api.getFollowerGrowth(username); } catch (e) { followerData = null; }
     try { geoData = await api.getAudienceGeo(username); } catch (e) { geoData = null; }
 
     const user = userData.user;
     const allStats = statsData ? statsData.stats : null;
-    let rawProjects = projectsData.projects ? (projectsData.projects.data || []) : [];
-
-    // Filter projects: Removed date filter to show all projects as requested
-    const projects = rawProjects;
+    
+    // Merge and Deduplicate Projects
+    const recentProjs = projectsData.projects ? (projectsData.projects.data || []) : [];
+    const bestProjs = bestProjectsData.projects ? (bestProjectsData.projects.data || []) : [];
+    
+    const projectMap = new Map();
+    [...recentProjs, ...bestProjs].forEach(p => {
+        if (p.project && p.project.id) {
+            projectMap.set(p.project.id, p);
+        }
+    });
+    
+    const projects = Array.from(projectMap.values());
 
     // Helper to safely get stats (handles different API response shapes)
     const getLikes = (p) => Number(p.stats?.likes ?? p.likes_count ?? p.likes ?? 0);
@@ -214,7 +234,7 @@ async function generateWrappedExperience(username) {
     if (likeToViewRatio > 0.15) { 
         personality = "The Cult Leader"; 
         personalityDesc = "Your audience is small but devoted."; 
-    } else if (avgViews > 5000) { // Prioritize high performing projects
+    } else if (avgViews > 2000) { // Prioritize high performing projects
         personality = "The Visionary";
         personalityDesc = "Quality over quantity.";
     } else if (totalProjects > 30) { 
@@ -268,9 +288,8 @@ async function generateWrappedExperience(username) {
     const toBase64 = async (url) => {
         if (!url) return '';
         try {
-            // Add cache buster to ensure we get fresh CORS headers
-            const fetchUrl = url.startsWith('data:') ? url : url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
-            const res = await fetch(fetchUrl); // Removed mode: 'cors' as it can sometimes block depending on server config
+            // Try fetch without cache busting first to avoid breaking CDN caching policies
+            const res = await fetch(url);
             if (!res.ok) throw new Error('Fetch failed');
             const blob = await res.blob();
             return new Promise(resolve => {
@@ -280,7 +299,6 @@ async function generateWrappedExperience(username) {
             });
         } catch(e) { 
             console.warn('Image conversion failed for', url, e);
-            // Return original URL if conversion fails, html-to-image might still handle it if CORS allows
             return url; 
         }
     };
@@ -300,7 +318,7 @@ async function generateWrappedExperience(username) {
                 <p class="label anim-enter">Websim Wrapped 2025</p>
                 <h2 class="anim-enter anim-delay-1">Welcome back,<br><span class="highlight">${user.username}</span></h2>
                 <div style="margin: 30px 0;" class="anim-pop anim-delay-2">
-                    <img src="${realAvatarUrl}" style="width:120px; height:120px; border-radius:50%; border:4px solid white; box-shadow: 0 0 30px rgba(255,255,255,0.3);" crossorigin="anonymous">
+                    <img src="${realAvatarUrl}" style="width:120px; height:120px; border-radius:50%; border:4px solid white; box-shadow: 0 0 30px rgba(255,255,255,0.3);">
                 </div>
                 <p class="anim-enter anim-delay-3">Let's unwrap your creative year.</p>
             `
@@ -536,7 +554,7 @@ async function generateWrappedExperience(username) {
                     
                     <div id="summary-card" class="summary-card">
                         <div class="card-header">
-                            <img src="${avatarBase64}" class="card-avatar" crossorigin="anonymous">
+                            <img src="${avatarBase64}" class="card-avatar">
                             <div class="card-user">
                                 <h3>@${user.username}</h3>
                                 <span>2025 Creative Journey</span>
