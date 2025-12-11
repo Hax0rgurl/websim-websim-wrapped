@@ -155,6 +155,60 @@ async function generateWrappedExperience(username) {
     const mostLikedProject = sortedByLikes.length > 0 ? sortedByLikes[0] : null;
     const mostViewedProject = sortedByViews.length > 0 ? sortedByViews[0] : null;
 
+    // --- CALCULATE MISSING STATS ---
+    
+    // Followers: Try multiple fields as APIs can vary
+    const currentFollowers = user.followers ?? user.followers_count ?? (user.stats?.followers) ?? 0;
+
+    // Month Analysis
+    const monthMap = {};
+    projects.forEach(p => {
+        if (!p.created_at) return;
+        const d = new Date(p.created_at);
+        const key = `${d.getFullYear()}-${d.getMonth()}`; // e.g. "2024-5"
+        
+        if (!monthMap[key]) {
+            monthMap[key] = {
+                name: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
+                count: 0,
+                likes: 0,
+                views: 0
+            };
+        }
+        monthMap[key].count++;
+        monthMap[key].likes += getLikes(p);
+        monthMap[key].views += getViews(p);
+    });
+
+    let topMonth = "Recently";
+    let topMonthStats = { count: 0, likes: 0, views: 0 };
+    let maxScore = -1;
+
+    Object.values(monthMap).forEach(m => {
+        // Score based heavily on engagement (likes weighted high) + volume
+        const score = (m.likes * 2) + (m.views * 0.05) + (m.count * 10);
+        if (score > maxScore) {
+            maxScore = score;
+            topMonth = m.name;
+            topMonthStats = m;
+        }
+    });
+
+    // Time Analysis
+    const creationHours = projects.map(p => p.created_at ? new Date(p.created_at).getHours() : 12);
+    const avgHour = creationHours.length ? creationHours.reduce((a, b) => a + b, 0) / creationHours.length : 12;
+
+    let timePersona = "Day Dreamer";
+    let timeIcon = "☀️";
+    if (avgHour >= 5 && avgHour < 12) { timePersona = "Early Bird"; timeIcon = "🌅"; }
+    else if (avgHour >= 12 && avgHour < 18) { timePersona = "Day Dreamer"; timeIcon = "☀️"; }
+    else if (avgHour >= 18 && avgHour < 23) { timePersona = "Sunset Sprinter"; timeIcon = "🌆"; }
+    else { timePersona = "Night Owl"; timeIcon = "🦉"; }
+
+    // Geo placeholders (only used if geoData is present)
+    const countryOptions = [];
+    let isCountryRevealed = false;
+
     // Define Heart Shape for Confetti
     const heartPath = confetti.shapeFromPath({
         path: 'M167 72c19,-38 37,-56 75,-56 42,0 76,33 76,75 0,76 -76,151 -151,227 -76,-76 -151,-151 -151,-227 0,-42 33,-75 76,-75 38,0 57,18 75,56z'
@@ -208,7 +262,11 @@ async function generateWrappedExperience(username) {
     }
 
     // Update Header
-    const realAvatarUrl = user.avatar_url || `https://images.websim.com/avatar/${user.username}`;
+    let realAvatarUrl = user.avatar_url;
+    if (!realAvatarUrl) realAvatarUrl = `https://images.websim.com/avatar/${user.username}`;
+    // Ensure https
+    if (realAvatarUrl.startsWith('http:')) realAvatarUrl = realAvatarUrl.replace('http:', 'https:');
+
     document.getElementById('header-avatar').src = realAvatarUrl;
     document.getElementById('header-username').innerText = `@${user.username}`;
 
