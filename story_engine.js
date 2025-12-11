@@ -94,8 +94,10 @@ export class StoryEngine {
     startProgress() {
         if (this.timer) clearInterval(this.timer);
 
+        const currentSlideDuration = this.slidesData[this.currentIndex].duration || this.duration;
+
         const fill = document.getElementById(`fill-${this.currentIndex}`);
-        fill.style.transition = `width ${this.duration}ms linear`;
+        fill.style.transition = `width ${currentSlideDuration}ms linear`;
 
         // Force reflow
         fill.offsetHeight; 
@@ -106,7 +108,7 @@ export class StoryEngine {
 
         this.timer = setTimeout(() => {
             this.next();
-        }, this.duration);
+        }, currentSlideDuration);
     }
 
     next() {

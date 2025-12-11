@@ -124,8 +124,8 @@ async function generateWrappedExperience(username) {
     // Fetch ALL projects with progress
     loadingText.innerText = "Scanning full project history...";
     try { 
-        projectsRaw = await api.getUserProjects(username, (count) => {
-            loadingText.innerText = `Found ${count} projects...`;
+        projectsRaw = await api.getUserProjects(username, (count, page) => {
+            loadingText.innerText = `Found ${count} projects (Page ${page})...`;
         });
     } catch (e) { 
         projectsRaw = [];
@@ -145,6 +145,9 @@ async function generateWrappedExperience(username) {
 
     // Calculate totals manually from the exhaustive list for accuracy
     const totalProjects = projects.length;
+    // Log for debugging
+    console.log(`Total parsed projects: ${totalProjects}`);
+
     const totalLikes = projects.reduce((acc, p) => acc + getLikes(p), 0);
     const totalViews = projects.reduce((acc, p) => acc + getViews(p), 0);
 
@@ -185,8 +188,12 @@ async function generateWrappedExperience(username) {
     let maxScore = -1;
 
     Object.values(monthMap).forEach(m => {
-        // Score based heavily on engagement (likes weighted high) + volume
-        const score = (m.likes * 2) + (m.views * 0.05) + (m.count * 10);
+        // REVISED SCORING: 
+        // Focus on CREATION VOLUME (Momentum) and LIKES. 
+        // Views are removed from score to prevent one old viral project from dominating a specific month.
+        // Formula: (Projects Created * 50) + (Likes * 1)
+        const score = (m.count * 50) + (m.likes * 1);
+        
         if (score > maxScore) {
             maxScore = score;
             topMonth = m.name;
@@ -274,11 +281,17 @@ async function generateWrappedExperience(username) {
     const toBase64 = async (url) => {
         if (!url) return '';
         try {
-            // Add cache buster to ensure fresh CORS headers if previously cached without them
+            // Add cache buster to ensure fresh CORS headers
             const fetchUrl = new URL(url);
             fetchUrl.searchParams.set('t', Date.now());
+            fetchUrl.searchParams.set('cors', 'true'); // Explicitly request CORS friendly if supported
             
-            const res = await fetch(fetchUrl.toString(), { cache: 'no-cache', mode: 'cors' });
+            const res = await fetch(fetchUrl.toString(), { 
+                cache: 'no-cache', 
+                mode: 'cors',
+                credentials: 'omit' // Important for some CDNs to return wildcard Access-Control-Allow-Origin
+            });
+            
             if (!res.ok) throw new Error('Fetch failed');
             const blob = await res.blob();
             return new Promise(resolve => {
@@ -288,7 +301,8 @@ async function generateWrappedExperience(username) {
             });
         } catch(e) { 
             console.warn('Image conversion failed for', url, e);
-            return url; 
+            // Fallback: return a transparent pixel or local asset to prevent black box
+            return 'logo.png'; 
         }
     };
 
@@ -494,6 +508,7 @@ async function generateWrappedExperience(username) {
         {
             // SLIDE 7: PERSONALITY
             color: '#bd00ff',
+            duration: 10000, // Extended duration as requested
             html: `
                 <p class="label anim-enter">The AI Verdict</p>
                 <p class="anim-enter anim-delay-1">Your 2025 Vibe Check</p>

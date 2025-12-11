@@ -45,21 +45,39 @@ export class WebsimAPI {
         let allProjects = [];
         let cursor = null;
         let page = 0;
-        const maxPages = 200; // Increased to cover large accounts (200 * 50 = 10k projects)
+        const maxPages = 500; // Increased to cover very large accounts
         const seenIds = new Set();
+        let consecutiveEmptyPages = 0;
 
         try {
             do {
                 const params = new URLSearchParams({
-                    limit: '50', // Standard page size
-                    // posted: 'true' // REMOVED: Fetch all projects including non-posted/published
+                    limit: '50',
+                    // Attempt to fetch all visibility types if supported by endpoint context
+                    status: 'all', 
+                    visibility: 'all'
                 });
                 if (cursor) params.append('after', cursor);
 
-                const res = await this._fetch(`/users/${username}/projects?${params}`);
-                const data = res.projects?.data || [];
+                // Add random param to prevent caching stale pagination states
+                const cacheBustUrl = `${this.baseUrl}/users/${username}/projects?${params}&_=${Date.now()}`;
                 
-                if (data.length === 0) break;
+                const res = await fetch(cacheBustUrl);
+                if (!res.ok) break;
+                
+                const json = await res.json();
+                const data = json.projects?.data || [];
+                
+                // Robust cursor detection: check multiple common locations in Websim/JSONAPI responses
+                const meta = json.projects?.meta;
+                const nextCursor = meta?.end_cursor || meta?.next_cursor || meta?.cursor;
+                
+                if (data.length === 0) {
+                    consecutiveEmptyPages++;
+                    if (consecutiveEmptyPages > 2) break; // Stop if multiple empty pages
+                } else {
+                    consecutiveEmptyPages = 0;
+                }
                 
                 let newCount = 0;
                 data.forEach(p => {
@@ -71,16 +89,17 @@ export class WebsimAPI {
                     }
                 });
                 
-                cursor = res.projects?.meta?.end_cursor || res.projects?.meta?.next_cursor;
+                // Update cursor
+                cursor = nextCursor;
                 page++;
 
-                if (onProgress) onProgress(allProjects.length);
+                if (onProgress) onProgress(allProjects.length, page);
                 
-                // Safety break to prevent infinite loops if API returns duplicates
-                if (newCount === 0) break;
+                // If we got no new projects and no cursor, we're done
+                if (newCount === 0 && !cursor) break;
                 
-                // Small delay to be polite to the API
-                await new Promise(r => setTimeout(r, 20));
+                // Rate limit niceness
+                await new Promise(r => setTimeout(r, 50));
 
             } while (cursor && page < maxPages);
         } catch (e) {
