@@ -54,11 +54,11 @@ export class WebsimAPI {
         }
     }
 
-    async getUserProjects(username, limit = 100) {
+    async getUserProjects(username, limit = 100, onProgress) {
         let allProjects = [];
         let cursor = null;
         let page = 0;
-        const maxPages = 10; // Fetch up to 1000 projects to ensure we catch most liked ones
+        const maxPages = 100; // Increased limit to capture all projects (up to 10k)
 
         try {
             do {
@@ -76,6 +76,9 @@ export class WebsimAPI {
                 allProjects = allProjects.concat(data);
                 cursor = res.projects?.meta?.end_cursor || res.projects?.meta?.next_cursor;
                 page++;
+
+                if (onProgress) onProgress(allProjects.length);
+
             } while (cursor && page < maxPages);
         } catch (e) {
             console.warn("Project fetch partial failure:", e);

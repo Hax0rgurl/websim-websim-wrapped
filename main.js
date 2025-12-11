@@ -120,12 +120,19 @@ async function generateWrappedExperience(username) {
 
     try { statsData = await api.getUserStats(username); } catch (e) { statsData = null; }
     
+    // Update loading text
+    const loadingText = document.getElementById('loading-text');
+
     // Fetch both recent (chronological) and best (sorted by likes) to ensure we capture hits + recent activity
     try { 
-        [projectsData, bestProjectsData] = await Promise.all([
-            api.getUserProjects(username, 100), // Get recent context
-            api.getBestProjects(username, 50)   // Get top hits
-        ]);
+        // Fetch best projects first for quick hits
+        bestProjectsData = await api.getBestProjects(username, 50);
+        
+        // Fetch all projects with progress
+        loadingText.innerText = "Scanning project history...";
+        projectsData = await api.getUserProjects(username, 100, (count) => {
+            loadingText.innerText = `Scanned ${count} projects...`;
+        });
     } catch (e) { 
         projectsData = { projects: { data: [] } };
         bestProjectsData = { projects: { data: [] } };
@@ -195,8 +202,15 @@ async function generateWrappedExperience(username) {
     const totalProjects = projects.length;
     
     // Calculate total stats using API aggregated stats if available, otherwise sum projects
-    const totalLikes = allStats?.likes ? Number(allStats.likes) : projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
-    const totalViews = allStats?.views ? Number(allStats.views) : projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
+    // We prioritize the calculated sum if it's larger than the stats API (which might be cached/lagging)
+    const sumLikes = projects.reduce((acc, curr) => acc + getLikes(curr.project), 0);
+    const sumViews = projects.reduce((acc, curr) => acc + getViews(curr.project), 0);
+    
+    const apiLikes = allStats?.likes ? Number(allStats.likes) : 0;
+    const apiViews = allStats?.views ? Number(allStats.views) : 0;
+
+    const totalLikes = Math.max(sumLikes, apiLikes);
+    const totalViews = Math.max(sumViews, apiViews);
     
     // Fix Follower Count: Use verified current total since growth is unavailable
     const currentFollowers = Number(user.followers || user.followers_count || 0);
@@ -231,19 +245,20 @@ async function generateWrappedExperience(username) {
     const avgViews = totalProjects > 0 ? totalViews / totalProjects : 0;
 
     // Adjusted thresholds for realistic Websim usage
-    if (likeToViewRatio > 0.15) { 
+    // Prioritize specific achievements over generic "high count"
+    if (likeToViewRatio > 0.20 && totalLikes > 50) { 
         personality = "The Cult Leader"; 
         personalityDesc = "Your audience is small but devoted."; 
-    } else if (avgViews > 2000) { // Prioritize high performing projects
-        personality = "The Visionary";
-        personalityDesc = "Quality over quantity.";
-    } else if (totalProjects > 30) { 
-        personality = "The Machine"; 
-        personalityDesc = "Code. Sleep. Repeat."; 
-    } else if (totalViews > 50000) { 
+    } else if (totalViews > 100000) { 
         personality = "The Broadcaster"; 
         personalityDesc = "Your signals reach everywhere."; 
-    } else if (totalProjects > 10) {
+    } else if (avgViews > 1000 && totalProjects > 5) { // High quality hits
+        personality = "The Visionary";
+        personalityDesc = "Quality over quantity.";
+    } else if (totalProjects > 100) { 
+        personality = "The Machine"; 
+        personalityDesc = "Code. Sleep. Repeat."; 
+    } else if (totalProjects > 20) {
         personality = "The Explorer";
         personalityDesc = "Mapping the digital frontier.";
     } else { 
@@ -288,8 +303,11 @@ async function generateWrappedExperience(username) {
     const toBase64 = async (url) => {
         if (!url) return '';
         try {
-            // Try fetch without cache busting first to avoid breaking CDN caching policies
-            const res = await fetch(url);
+            // Add cache buster to ensure fresh CORS headers if previously cached without them
+            const fetchUrl = new URL(url);
+            fetchUrl.searchParams.set('t', Date.now());
+            
+            const res = await fetch(fetchUrl.toString(), { cache: 'no-cache', mode: 'cors' });
             if (!res.ok) throw new Error('Fetch failed');
             const blob = await res.blob();
             return new Promise(resolve => {
@@ -554,7 +572,7 @@ async function generateWrappedExperience(username) {
                     
                     <div id="summary-card" class="summary-card">
                         <div class="card-header">
-                            <img src="${avatarBase64}" class="card-avatar">
+                            <img src="${avatarBase64}" class="card-avatar" crossorigin="anonymous">
                             <div class="card-user">
                                 <h3>@${user.username}</h3>
                                 <span>2025 Creative Journey</span>
