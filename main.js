@@ -111,23 +111,37 @@ muteBtn.addEventListener('click', () => {
 // The meat of the application: generating the slides from data
 async function generateWrappedExperience(username) {
     // 1. Fetch Data
-    const [userData, statsData, projectsData, followerData, geoData] = await Promise.all([
+    // Fetch multiple lists to ensure we get the best data (Top Liked/Viewed + Recent)
+    const [userData, statsData, recentProjectsData, topLikedData, topViewedData, followerData, geoData] = await Promise.all([
         api.getUser(username),
         api.getUserStats(username),
-        api.getUserProjects(username, 100),
+        api.getUserProjects(username, 100, 'created_at'),
+        api.getUserProjects(username, 50, 'likes'),
+        api.getUserProjects(username, 50, 'views'),
         api.getFollowerGrowth(username),
         api.getAudienceGeo(username)
     ]);
 
     const user = userData.user;
-    const allStats = statsData.stats;
-    let rawProjects = projectsData.projects.data || [];
+    // const allStats = statsData.stats; // unused var in original scope, but accessible via statsData.stats if needed
+
+    // Merge project lists (Deduplicate by ID) to get comprehensive 2025 data
+    const projectMap = new Map();
+    const addProjs = (list) => {
+        if (!list?.projects?.data) return;
+        list.projects.data.forEach(p => projectMap.set(p.project.id, p));
+    };
+    addProjs(recentProjectsData);
+    addProjs(topLikedData);
+    addProjs(topViewedData);
+    
+    const allFetchedProjects = Array.from(projectMap.values());
 
     // Filter projects by date: 1/1/2025 to 12/5/2025
     const startDate = new Date('2025-01-01T00:00:00Z');
     const endDate = new Date('2025-12-05T23:59:59Z');
 
-    const projects = rawProjects.filter(p => {
+    const projects = allFetchedProjects.filter(p => {
         const d = new Date(p.project.created_at);
         return d >= startDate && d <= endDate;
     });
@@ -232,30 +246,30 @@ async function generateWrappedExperience(username) {
     let personalityDesc = "You build cool stuff.";
 
     // Deterministic Fallback based on stats
+    // We used merged projects for stats, but let's check global stats for Archetype consistency if available
     const likeToViewRatio = yearViews > 0 ? yearLikes / yearViews : 0;
     const avgViews = totalProjects > 0 ? yearViews / totalProjects : 0;
 
-    if (likeToViewRatio > 0.08) { 
+    // Adjusted logic to prevent "Tinkerer" spam and give more variety
+    if (likeToViewRatio > 0.15 && yearLikes > 50) { 
         personality = "The Cult Leader"; 
         personalityDesc = "Small audience, massive devotion."; 
-    } else if (totalProjects > 45) { 
-        // Prioritize volume (mock data goes up to 90, so this catches the heavy hitters)
+    } else if (totalProjects > 40) { 
         personality = "The Machine"; 
         personalityDesc = "Code. Sleep. Repeat."; 
-    } else if (avgViews > 2000) {
-        // High average views per project (Quality focus)
+    } else if (avgViews > 1000 && totalProjects > 3) {
         personality = "The Visionary";
         personalityDesc = "Quality over quantity.";
-    } else if (yearViews > 40000) { 
-        // High total views but lower average/count
+    } else if (yearViews > 10000) { 
         personality = "The Broadcaster"; 
         personalityDesc = "Your signals reach everywhere."; 
-    } else if (totalProjects > 15) {
-        // Mid-range activity
+    } else if (totalProjects > 10) {
         personality = "The Explorer";
         personalityDesc = "Mapping the digital frontier.";
+    } else if (yearLikes > 100) {
+        personality = "The Rising Star";
+        personalityDesc = "On the way to the top.";
     } else { 
-        // Fallback for lower activity
         personality = "The Tinkerer"; 
         personalityDesc = "Crafting digital gems."; 
     }
@@ -293,17 +307,25 @@ async function generateWrappedExperience(username) {
     document.getElementById('header-avatar').src = realAvatarUrl;
     document.getElementById('header-username').innerText = `@${user.username}`;
 
-    // Helper to convert images to base64
+    // Helper to convert images to base64 with better error handling
     const toBase64 = async (url) => {
+        if (!url) return 'logo.png';
         try {
-            const res = await fetch(url, { mode: 'cors' });
+            // Attempt standard fetch.
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Fetch failed');
             const blob = await res.blob();
             return new Promise(resolve => {
                 const reader = new FileReader();
                 reader.onloadend = () => resolve(reader.result);
                 reader.readAsDataURL(blob);
             });
-        } catch(e) { return url; }
+        } catch(e) { 
+            console.warn('CORS/Fetch error for', url, e);
+            // Fallback for avatars that fail CORS to prevent broken images
+            if (url.includes('avatar')) return 'logo.png'; 
+            return url; 
+        }
     };
 
     // Pre-fetch all assets for the card
@@ -486,23 +508,37 @@ async function generateWrappedExperience(username) {
             onShow: () => {
                 if (!mostLikedProject) return;
                 
-                // Raining Hearts Animation
+                // Raining Hearts Animation - INTENSE
                 const end = Date.now() + 3000;
                 
                 (function frame() {
                     confetti({
-                        particleCount: 3,
+                        particleCount: 5,
                         angle: 270,
                         spread: 0,
                         origin: { x: Math.random(), y: -0.1 },
-                        colors: ['#ff0055', '#ff99aa', '#ffffff'],
-                        shapes: [heartPath],
-                        scalar: 2,
-                        gravity: 0.8,
+                        colors: ['#ff0055', '#ff0000', '#ffffff', '#ff69b4'],
+                        shapes: ['circle', heartPath], 
+                        scalar: 2.5,
+                        gravity: 0.6,
                         drift: 0,
-                        ticks: 200,
-                        startVelocity: 20
+                        ticks: 300,
+                        startVelocity: 15
                     });
+                    
+                    // Add some side bursts occasionally
+                    if (Math.random() > 0.85) {
+                         confetti({
+                            particleCount: 15,
+                            angle: 90,
+                            spread: 90,
+                            origin: { x: Math.random(), y: 0.5 },
+                            colors: ['#ff0055'],
+                            shapes: [heartPath],
+                            scalar: 1.5,
+                            gravity: 0.2
+                        });
+                    }
 
                     if (Date.now() < end) {
                         requestAnimationFrame(frame);
@@ -646,6 +682,7 @@ async function generateWrappedExperience(username) {
                             cacheBust: true,
                             pixelRatio: 2,
                             backgroundColor: '#121212',
+                            useCORS: true, 
                             style: {
                                 transform: 'none', 
                                 margin: '0'
