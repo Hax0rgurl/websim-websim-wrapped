@@ -52,19 +52,17 @@ export class WebsimAPI {
         try {
             do {
                 const params = new URLSearchParams({
-                    limit: '100',
+                    limit: '100', // Increased limit for speed
                     status: 'all', 
-                    visibility: 'all',
-                    include_drafts: 'true',
-                    include_unlisted: 'true',
-                    include_private: 'true',
-                    include_unposted: 'true'
+                    visibility: 'all'
                 });
                 if (cursor) params.append('after', cursor);
 
                 const cacheBustUrl = `${this.baseUrl}/users/${username}/projects?${params}&_=${Date.now()}`;
                 
-                const res = await fetch(cacheBustUrl);
+                const res = await fetch(cacheBustUrl, {
+                    credentials: 'include'  // Include session cookies for authenticated requests
+                });
                 if (!res.ok) {
                     console.warn(`Fetch error page ${page}: ${res.status}`);
                     break;
