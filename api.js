@@ -50,19 +50,37 @@ export class WebsimAPI {
         let consecutiveEmptyPages = 0;
 
         try {
+            // Check if viewing own profile to use authenticated endpoint
+            let currentUser = null;
+            try {
+                currentUser = await window.websim.getCurrentUser();
+            } catch (e) {}
+            
+            const isOwnProfile = currentUser && currentUser.username === username;
+
             do {
                 const params = new URLSearchParams({
-                    limit: '100', // Increased limit for speed
+                    limit: '100',
                     status: 'all', 
-                    visibility: 'all'
+                    visibility: 'all',
+                    include_drafts: 'true',
+                    include_unlisted: 'true',
+                    include_private: 'true'
                 });
                 if (cursor) params.append('after', cursor);
 
-                const cacheBustUrl = `${this.baseUrl}/users/${username}/projects?${params}&_=${Date.now()}`;
+                // Use /me endpoint for own profile to ensure access to private projects
+                const endpoint = isOwnProfile 
+                    ? `${this.baseUrl}/users/me/projects?${params}&_=${Date.now()}`
+                    : `${this.baseUrl}/users/${username}/projects?${params}&_=${Date.now()}`;
                 
-                const res = await fetch(cacheBustUrl, {
-                    credentials: 'include'  // Include session cookies for authenticated requests
+                const res = await fetch(endpoint, {
+                    credentials: 'include',
+                    headers: {
+                        'Accept': 'application/json'
+                    }
                 });
+                
                 if (!res.ok) {
                     console.warn(`Fetch error page ${page}: ${res.status}`);
                     break;

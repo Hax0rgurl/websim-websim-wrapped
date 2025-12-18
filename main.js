@@ -158,27 +158,38 @@ async function generateWrappedExperience(username) {
     let currentFollowers = 0;
     let totalProjectsCount = allProjects.length;
 
-    // Prioritize statsData for followers as it's most reliable
+    // Prioritize statsData for accurate counts
     if (statsData) {
-        if (statsData.followers_count !== undefined) currentFollowers = Number(statsData.followers_count);
-        else if (statsData.followers !== undefined) currentFollowers = Number(statsData.followers);
+        // Followers - try multiple field names
+        currentFollowers = Number(statsData.followers_count || statsData.followers || 0);
         
-        // Fallback to user object only if statsData has no follower info
-        if (!currentFollowers && user.followers_count !== undefined) currentFollowers = Number(user.followers_count);
-        if (!currentFollowers && user.followers !== undefined) currentFollowers = Number(user.followers);
-
-        // Some stats endpoints return string numbers
-        if (statsData.likes_count !== undefined) totalLikes = Number(statsData.likes_count);
-        else if (statsData.total_likes !== undefined) totalLikes = Number(statsData.total_likes);
+        // Likes - use stats endpoint value if available, otherwise use calculated
+        const statsLikes = Number(statsData.likes_count || statsData.total_likes || 0);
+        if (statsLikes > 0) totalLikes = statsLikes;
         
-        if (statsData.views_count !== undefined) totalViews = Number(statsData.views_count);
+        // Views - use stats endpoint if available
+        const statsViews = Number(statsData.views_count || statsData.total_views || 0);
+        if (statsViews > 0) totalViews = statsViews;
         
-        if (statsData.projects_count !== undefined) totalProjectsCount = Number(statsData.projects_count);
-    } else {
-        // If no statsData, use user object
-        if (user.followers_count !== undefined) currentFollowers = Number(user.followers_count);
-        else if (user.followers !== undefined) currentFollowers = Number(user.followers);
+        // Projects - ALWAYS use manual count from fetched projects since we need all visibility types
+        // The stats endpoint might only count public projects
+        totalProjectsCount = allProjects.length;
     }
+    
+    // Fallback to user object for followers if statsData didn't have it
+    if (!currentFollowers) {
+        currentFollowers = Number(user.followers_count || user.followers || 0);
+    }
+    
+    console.log('Debug Stats:', { 
+        followers: currentFollowers, 
+        totalProjects: totalProjectsCount,
+        projects2025: projects2025.length,
+        totalLikes, 
+        totalViews,
+        topMonth,
+        topMonthStats
+    });
 
     // --- WRAPPED 2025 SPECIFIC DATA ---
     // Filter projects for 2025 Only for specific insights
@@ -226,11 +237,9 @@ async function generateWrappedExperience(username) {
     let maxScore = -1;
 
     Object.values(monthMap).forEach(m => {
-        // REVISED SCORING: 
-        // Focus on CREATION VOLUME (Momentum) and LIKES. 
-        // Views are removed from score to prevent one old viral project from dominating a specific month.
-        // Formula: (Projects Created * 50) + (Likes * 1)
-        const score = (m.count * 50) + (m.likes * 1);
+        // SIMPLIFIED: Just use project count as the primary metric for "momentum"
+        // This is the most direct measure of creative output in a given month
+        const score = m.count;
         
         if (score > maxScore) {
             maxScore = score;
