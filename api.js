@@ -52,9 +52,13 @@ export class WebsimAPI {
         try {
             do {
                 const params = new URLSearchParams({
-                    limit: '100', // Increased limit for speed
+                    limit: '100',
                     status: 'all', 
-                    visibility: 'all'
+                    visibility: 'all',
+                    include_drafts: 'true',
+                    include_unlisted: 'true',
+                    include_private: 'true',
+                    include_unposted: 'true'
                 });
                 if (cursor) params.append('after', cursor);
 
